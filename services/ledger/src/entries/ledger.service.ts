@@ -13,9 +13,14 @@
  *   without backing the same money out twice.
  *
  * Unlike the inventory, payments, and supplier legs, the ledger wraps **no
- * external boundary** — it is our own authoritative record. So a commit has no
- * outage path; the only non-commit outcome is a business **rejection** (a
- * non-positive amount), returned as data with a reason and changing no state.
+ * external boundary** — it is our own authoritative record. So in normal running
+ * a commit has no outage path; the only non-commit outcome is a business
+ * **rejection** (a non-positive amount), returned as data with a reason and
+ * changing no state. For demos there is one opt-in exception: a
+ * {@link LedgerServiceOptions.failureRate} above zero makes that share of commits
+ * throw a {@link LedgerUnavailableError} before touching state, standing in for a
+ * database outage. The demo stack sets it from `LEDGER_FAILURE_RATE` (default
+ * `0`), which is how a reconciler divergence can be induced on purpose.
  *
  * Both `commit` and the outbox `add` it accompanies run in **one** transaction —
  * `runInTransaction` threads a unit of work through the entry write and the
@@ -28,6 +33,18 @@ import { createOutboxRecord, runInTransaction, type OutboxStore, type UnitOfWork
 import { randomUUID } from 'node:crypto';
 import { type LedgerEntry } from './entry';
 import { type LedgerRepository } from './entry-repository';
+
+/**
+ * Thrown by {@link LedgerService.commit} when simulated failure injection fires.
+ * It propagates out of the gRPC handler, so the coordinator sees an outage on the
+ * `ledger.commit` step and unwinds the saga.
+ */
+export class LedgerUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LedgerUnavailableError';
+  }
+}
 
 /** A request to post a booking's money to the ledger. */
 export interface CommitCommand {
@@ -73,6 +90,14 @@ export interface LedgerServiceOptions {
    * writes inside a real database transaction.
    */
   transact?: <T>(work: (tx: UnitOfWork) => Promise<T>) => Promise<T>;
+  /**
+   * Fraction of commits (0–1) that fail with a {@link LedgerUnavailableError},
+   * simulating a ledger outage. Defaults to `0` (never). Only `commit` is
+   * affected; `reverse` always runs.
+   */
+  failureRate?: number;
+  /** RNG seam for the failure roll; defaults to {@link Math.random}. */
+  random?: () => number;
 }
 
 export class LedgerService {
@@ -81,6 +106,8 @@ export class LedgerService {
   private readonly idFactory: () => string;
   private readonly clock: () => Date;
   private readonly transact: <T>(work: (tx: UnitOfWork) => Promise<T>) => Promise<T>;
+  private readonly failureRate: number;
+  private readonly random: () => number;
 
   constructor(options: LedgerServiceOptions) {
     this.entries = options.entries;
@@ -88,6 +115,8 @@ export class LedgerService {
     this.idFactory = options.idFactory ?? randomUUID;
     this.clock = options.clock ?? (() => new Date());
     this.transact = options.transact ?? runInTransaction;
+    this.failureRate = options.failureRate ?? 0;
+    this.random = options.random ?? Math.random;
   }
 
   /**
@@ -100,6 +129,10 @@ export class LedgerService {
    * one transaction.
    */
   async commit(command: CommitCommand): Promise<CommitOutcome> {
+    if (this.failureRate > 0 && this.random() < this.failureRate) {
+      throw new LedgerUnavailableError('ledger commit failed (simulated outage)');
+    }
+
     const existing = await this.entries.findByBooking(command.bookingId);
     if (existing && existing.status === 'committed') {
       return { committed: true, entryId: existing.id };

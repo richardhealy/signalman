@@ -57,10 +57,14 @@ export const SUPPLIER_PARTNER = Symbol('SUPPLIER_PARTNER');
 /** DI token for the {@link BrokerFromEnvResult} the relay publishes onto. */
 export const MESSAGE_BROKER = Symbol('MESSAGE_BROKER');
 
-/** Read a 0–1 rate (or any number) from the environment, falling back when unset or invalid. */
+/**
+ * Read a 0–1 rate (or any number) from the environment, falling back when unset,
+ * blank or invalid. Blank counts as unset because docker-compose passes an unset
+ * shell variable written as `${NAME:-}` through as an empty string.
+ */
 function envNumber(name: string, fallback: number): number {
   const raw = process.env[name];
-  if (raw === undefined) {
+  if (raw === undefined || raw.trim() === '') {
     return fallback;
   }
   const value = Number(raw);
@@ -112,6 +116,12 @@ function makeTransact(
           latencyMs: envNumber('SUPPLIER_LATENCY_MS', 250),
           rejectRate: envNumber('SUPPLIER_REJECT_RATE', 0.1),
           failureRate: envNumber('SUPPLIER_FAILURE_RATE', 0.1),
+          // Falls back to the confirm rate, so SUPPLIER_FAILURE_RATE alone still
+          // drives both calls.
+          cancelFailureRate: envNumber(
+            'SUPPLIER_CANCEL_FAILURE_RATE',
+            envNumber('SUPPLIER_FAILURE_RATE', 0.1),
+          ),
         }),
     },
     {

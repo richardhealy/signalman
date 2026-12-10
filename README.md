@@ -82,7 +82,9 @@ the stack with a 100 % supplier failure rate. `docker-compose.yml` passes the si
 simulated-boundary variables (`PSP_LATENCY_MS`, `PSP_DECLINE_RATE`,
 `PSP_FAILURE_RATE`, `SUPPLIER_LATENCY_MS`, `SUPPLIER_REJECT_RATE`,
 `SUPPLIER_FAILURE_RATE`) through from your shell, with the services' own defaults
-when they are unset:
+when they are unset (plus `SUPPLIER_CANCEL_FAILURE_RATE`, `LEDGER_FAILURE_RATE`
+and `RECONCILER_INTERVAL_MS`, used to induce a reconciler divergence; see
+[how-to 3](docs/index.md#3--induce-and-observe-a-reconciler-divergence)):
 
 ```bash
 SUPPLIER_FAILURE_RATE=1 docker-compose up

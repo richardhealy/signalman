@@ -160,5 +160,35 @@ describe('SimulatedSupplierPartner', () => {
       const span = exporter.getFinishedSpans().find((s) => s.name === 'supplier cancel');
       expect(span!.status.code).toBe(SpanStatusCode.ERROR);
     });
+
+    it('fails cancels on their own rate while confirmations still succeed', async () => {
+      const partner = new SimulatedSupplierPartner({
+        tracer,
+        delay: noopDelay,
+        failureRate: 0,
+        cancelFailureRate: 1,
+        random: () => 0,
+        idFactory: () => 'conf_1',
+      });
+
+      await expect(partner.confirm(confirmReq)).resolves.toEqual({
+        accepted: true,
+        confirmationId: 'conf_1',
+      });
+      await expect(partner.cancel('conf_1')).rejects.toBeInstanceOf(SupplierUnavailableError);
+    });
+
+    it('lets cancels through when only their own rate is zero', async () => {
+      const partner = new SimulatedSupplierPartner({
+        tracer,
+        delay: noopDelay,
+        failureRate: 1,
+        cancelFailureRate: 0,
+        random: () => 0,
+      });
+
+      await expect(partner.confirm(confirmReq)).rejects.toBeInstanceOf(SupplierUnavailableError);
+      await expect(partner.cancel('conf_1')).resolves.toBeUndefined();
+    });
   });
 });
