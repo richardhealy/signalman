@@ -24,6 +24,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added (2026-12-10)
+- **A reconciler divergence can be induced on purpose.** How-to 3 in
+  `docs/index.md` could not be run: nothing read `LEDGER_FAILURE_RATE` and the
+  ledger had no failure injection. `LedgerService` now takes a `failureRate`
+  (from `LEDGER_FAILURE_RATE`, default `0`) that makes that share of commits
+  throw `LedgerUnavailableError` before writing anything; `reverse` is not
+  affected. `SimulatedSupplierPartner` takes a `cancelFailureRate` (from
+  `SUPPLIER_CANCEL_FAILURE_RATE`), which defaults to the existing failure rate,
+  so `SUPPLIER_FAILURE_RATE` alone still drives both calls. With
+  `LEDGER_FAILURE_RATE=1 SUPPLIER_CANCEL_FAILURE_RATE=1` a booking fails at
+  `ledger.commit`, the `supplier.cancel` compensation fails, and the reconciler
+  logs `1 new divergence(s)`. `docker-compose.yml` passes both knobs and
+  `RECONCILER_INTERVAL_MS` through from the shell, and blank values count as
+  unset in the ledger and supplier. How-to 3, `docs/integration.md` §5 (which
+  also showed a made-up reconciler log line), `docs/api.md`,
+  `docs/architecture.md` and the README are updated with output from a real run.
+
 ### Fixed (2026-11-09)
 - **The overview screenshot shows a request the gateway accepts.** It still
   showed `{"customerId":"c1","skuId":"sku-1","amount":100}`, which the gateway

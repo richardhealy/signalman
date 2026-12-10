@@ -43,6 +43,20 @@ export const OUTBOX_STORE = Symbol('OUTBOX_STORE');
 /** DI token for the {@link BrokerFromEnvResult} the relay publishes onto. */
 export const MESSAGE_BROKER = Symbol('MESSAGE_BROKER');
 
+/**
+ * Read a 0–1 rate (or any number) from the environment, falling back when unset,
+ * blank or invalid. Blank counts as unset because docker-compose passes an unset
+ * shell variable written as `${NAME:-}` through as an empty string.
+ */
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') {
+    return fallback;
+  }
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
 /** Returns the transaction runner to inject into {@link LedgerService}. */
 function makeTransact(
   pool: Pool | undefined,
@@ -86,7 +100,12 @@ function makeTransact(
       useFactory: (entries: LedgerRepository, outbox: OutboxStore): LedgerService => {
         const url = process.env.POSTGRES_URL;
         const pool = url ? new Pool({ connectionString: url }) : undefined;
-        return new LedgerService({ entries, outbox, transact: makeTransact(pool) });
+        return new LedgerService({
+          entries,
+          outbox,
+          transact: makeTransact(pool),
+          failureRate: envNumber('LEDGER_FAILURE_RATE', 0),
+        });
       },
       inject: [LEDGER_REPOSITORY, OUTBOX_STORE],
     },

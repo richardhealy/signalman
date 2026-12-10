@@ -78,6 +78,14 @@ export interface SimulatedSupplierPartnerOptions {
   rejectRate?: number;
   /** Fraction of calls (0–1) that fail outright (unreachable/timeout). Defaults to `0`. */
   failureRate?: number;
+  /**
+   * Fraction of cancellations (0–1) that fail outright. Defaults to
+   * {@link failureRate}, so one knob still drives both calls. Set it apart from
+   * `failureRate` to let confirmations through while the cancel compensation
+   * fails, which leaves the supplier holding a confirmation the rest of the saga
+   * unwound: the divergence the reconciler exists to catch.
+   */
+  cancelFailureRate?: number;
   /** RNG seam for reject/failure rolls; defaults to {@link Math.random}. Inject for deterministic tests. */
   random?: () => number;
   /** Sleep seam for simulated latency; defaults to a real `setTimeout`. Inject `() => Promise.resolve()` in tests. */
@@ -101,6 +109,7 @@ export class SimulatedSupplierPartner implements SupplierPartner {
   private readonly latencyMs: number;
   private readonly rejectRate: number;
   private readonly failureRate: number;
+  private readonly cancelFailureRate: number;
   private readonly random: () => number;
   private readonly delay: (ms: number) => Promise<void>;
   private readonly idFactory: () => string;
@@ -110,6 +119,7 @@ export class SimulatedSupplierPartner implements SupplierPartner {
     this.latencyMs = options.latencyMs ?? 0;
     this.rejectRate = options.rejectRate ?? 0;
     this.failureRate = options.failureRate ?? 0;
+    this.cancelFailureRate = options.cancelFailureRate ?? this.failureRate;
     this.random = options.random ?? Math.random;
     this.delay = options.delay ?? realDelay;
     this.idFactory = options.idFactory ?? randomUUID;
@@ -145,7 +155,7 @@ export class SimulatedSupplierPartner implements SupplierPartner {
       'cancel',
       { [ATTR_SUPPLIER_CONFIRMATION_ID]: confirmationId },
       async () => {
-        if (this.roll(this.failureRate)) {
+        if (this.roll(this.cancelFailureRate)) {
           throw new SupplierUnavailableError('supplier cancel timed out');
         }
       },

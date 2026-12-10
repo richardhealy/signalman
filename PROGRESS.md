@@ -383,14 +383,23 @@ deliverable per run.
 
 ## Known issues
 
-- ☐ No way to induce a reconciler divergence in the docker-compose stack. The
-  ledger has no failure injection and nothing reads `LEDGER_FAILURE_RATE`, so
-  how-to 3 in `docs/index.md` cannot be run (it now says so). A ledger failure
-  knob, or a scripted divergence, would make the reconciler demonstrable end to
-  end. A ledger failure knob alone would not be enough: a failed `ledger.commit`
-  makes the saga run `supplier.cancel` (`services/coordinator/src/saga/booking-saga.ts`),
-  so the cancel would also have to fail to leave the supplier confirmed
-  (found 2026-11-08).
+- ☑ No way to induce a reconciler divergence in the docker-compose stack. The
+  ledger had no failure injection and nothing read `LEDGER_FAILURE_RATE`, so
+  how-to 3 in `docs/index.md` could not be run; a ledger failure alone was not
+  enough, since the saga then runs `supplier.cancel` (found 2026-11-08). Fixed
+  2026-12-10: `LEDGER_FAILURE_RATE` (default `0`) makes that share of ledger
+  commits throw `LedgerUnavailableError`, and `SUPPLIER_CANCEL_FAILURE_RATE`
+  fails supplier cancellations on their own rate (unset or blank follows
+  `SUPPLIER_FAILURE_RATE`). With both at `1` a booking fails at `ledger.commit`
+  and the reconciler reports a new divergence; `docker-compose.yml` passes both
+  through, and `RECONCILER_INTERVAL_MS` too. Checked against the services run
+  from `dist/` with a local NATS, not the compose stack (see the next item).
+- ☐ The `Dockerfile` starts each service with
+  `node dist/services/${SERVICE_NAME}/main.js`, but `npm run build` writes the
+  entry points to `dist/services/<name>/services/<name>/src/main.js`, so the
+  app containers in `docker-compose up` look likely to exit at start-up. Found
+  2026-12-10 by reading the build output; not yet confirmed by building the
+  image.
 - ☑ The overview screenshot (`docs/screenshots/signalman-overview.png`, built by
   `scripts/screenshot.mjs`) still showed the old quick-start request body with
   `customerId` (found 2026-11-08). Fixed 2026-11-09: it shows the README quick

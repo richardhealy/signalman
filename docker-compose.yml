@@ -22,6 +22,13 @@ version: "3.9"
 # from the shell, falling back to the services' own defaults. For example, to
 # force the compensation path:
 #   SUPPLIER_FAILURE_RATE=1 docker-compose up
+#
+# To induce a reconciler divergence (supplier confirms, ledger commit fails, and
+# the supplier cancel compensation fails too):
+#   LEDGER_FAILURE_RATE=1 SUPPLIER_CANCEL_FAILURE_RATE=1 \
+#   SUPPLIER_FAILURE_RATE=0 SUPPLIER_REJECT_RATE=0 \
+#   PSP_FAILURE_RATE=0 PSP_DECLINE_RATE=0 RECONCILER_INTERVAL_MS=5000 \
+#   docker-compose up
 # ────────────────────────────────────────────────────────────────────────────
 
 x-otel-env: &otel-env
@@ -159,6 +166,8 @@ services:
       SUPPLIER_LATENCY_MS: ${SUPPLIER_LATENCY_MS:-250}
       SUPPLIER_REJECT_RATE: ${SUPPLIER_REJECT_RATE:-0.1}
       SUPPLIER_FAILURE_RATE: ${SUPPLIER_FAILURE_RATE:-0.1}
+      # Blank (the default) means "same as SUPPLIER_FAILURE_RATE".
+      SUPPLIER_CANCEL_FAILURE_RATE: ${SUPPLIER_CANCEL_FAILURE_RATE:-}
     ports:
       - "50053:50053"
     depends_on:
@@ -176,6 +185,7 @@ services:
       <<: [*otel-env, *broker-env, *pg-env]
       SERVICE_NAME: ledger
       LEDGER_GRPC_URL: "0.0.0.0:50054"
+      LEDGER_FAILURE_RATE: ${LEDGER_FAILURE_RATE:-0}
     ports:
       - "50054:50054"
     depends_on:
@@ -233,7 +243,7 @@ services:
     environment:
       <<: [*otel-env, *broker-env, *pg-env]
       SERVICE_NAME: reconciler
-      RECONCILER_INTERVAL_MS: "30000"
+      RECONCILER_INTERVAL_MS: ${RECONCILER_INTERVAL_MS:-30000}
     depends_on:
       nats:
         condition: service_healthy

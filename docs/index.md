@@ -95,25 +95,38 @@ the full walkthrough.
 
 ### 3 · Induce and observe a reconciler divergence
 
-> **Not runnable yet.** No service reads `LEDGER_FAILURE_RATE`, and the ledger has
-> no failure injection, so the command below starts a normal stack and the
-> booking runs the saga as usual. The reconciler's detection and its span link
-> are covered by the unit tests (`services/reconciler/src/reconciliation/*.spec.ts`).
-> The rest of this section describes what a forced divergence would look like.
-
 Inject a divergence by having the supplier confirm a booking while the ledger
-commit fails. Run the reconciler and watch it link the divergence back to the
-booking trace.
+commit fails, and make the `supplier.cancel` compensation fail too. A failed
+ledger commit on its own is not enough: the saga then cancels the supplier
+confirmation and the booking unwinds cleanly. Run the reconciler and watch it
+link the divergence back to the booking trace.
 
 ```bash
-# Fail every ledger commit (but let supplier confirm succeed).
-LEDGER_FAILURE_RATE=1 docker-compose up
+# Fail every ledger commit and every supplier cancel; let everything else through.
+LEDGER_FAILURE_RATE=1 SUPPLIER_CANCEL_FAILURE_RATE=1 \
+SUPPLIER_FAILURE_RATE=0 SUPPLIER_REJECT_RATE=0 \
+PSP_FAILURE_RATE=0 PSP_DECLINE_RATE=0 RECONCILER_INTERVAL_MS=5000 \
+docker-compose up
 
 curl -s -X POST http://localhost:3000/bookings \
   -H 'Content-Type: application/json' \
   -d '{"sku":"seat-economy","qty":1,"amount":9900,"currency":"USD"}' | jq .
-# -> status: failed, failedStep: ledger.commit
+# -> status: failed, failedStep: ledger.commit, compensated: true
 ```
+
+The ledger logs `LedgerUnavailableError: ledger commit failed (simulated outage)`,
+the supplier logs `SupplierUnavailableError: supplier cancel timed out`, and once
+the booking has been quiet for the settle-grace window (5 s) the reconciler's next
+pass reports it:
+
+```
+WARN [ReconciliationScheduler] reconciliation pass: 1 new divergence(s) across 1 booking(s) (0 already known)
+```
+
+(Output from a run on 2026-12-10 with the services started from `dist/` against a
+local NATS, using the same variables.) With `SUPPLIER_CANCEL_FAILURE_RATE=0`
+instead, the same booking fails at `ledger.commit`, the cancel succeeds, and the
+pass reports `no new divergences`.
 
 After the reconciler's next pass (interval controlled by `RECONCILER_INTERVAL_MS`,
 default 30 s), Tempo shows a `reconcile.divergence` span on the reconciler's pass

@@ -368,6 +368,7 @@ Fan-out consumers (notifier and reconciler both subscribe to `ledger.*`) receive
 | `SUPPLIER_LATENCY_MS` | `200` | Simulated partner response latency (ms) — deliberately higher than the PSP. |
 | `SUPPLIER_REJECT_RATE` | `0` | Fraction of partner calls that return a business rejection (0–1). |
 | `SUPPLIER_FAILURE_RATE` | `0` | Fraction of partner calls that throw (simulate outage) (0–1). Set to `1` to force the saga to compensate every time. |
+| `SUPPLIER_CANCEL_FAILURE_RATE` | same as `SUPPLIER_FAILURE_RATE` | Fraction of partner cancellations that throw (0–1). Set it apart from `SUPPLIER_FAILURE_RATE` to fail the `supplier.cancel` compensation while confirmations succeed. |
 | `POSTGRES_URL` | — | Enables the Postgres-backed confirmation repository and outbox store. |
 | `BROKER` | `memory` | Broker transport. |
 | `NATS_URL` | `nats://localhost:4222` | NATS server URL. |
@@ -377,6 +378,7 @@ Fan-out consumers (notifier and reconciler both subscribe to `ledger.*`) receive
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `LEDGER_FAILURE_RATE` | `0` | Fraction of commits that throw (simulate outage) (0–1). With `SUPPLIER_CANCEL_FAILURE_RATE=1` it leaves a reconciler divergence. |
 | `POSTGRES_URL` | — | Enables the Postgres-backed entry repository and outbox store. |
 | `BROKER` | `memory` | Broker transport. |
 | `NATS_URL` | `nats://localhost:4222` | NATS server URL. |

@@ -1,6 +1,6 @@
 import { InMemoryOutboxStore, type OutboxRecord } from '@signalman/outbox';
 import { InMemoryLedgerRepository } from './entry-repository';
-import { LedgerService } from './ledger.service';
+import { LedgerService, LedgerUnavailableError } from './ledger.service';
 
 function makeService() {
   const entries = new InMemoryLedgerRepository();
@@ -96,6 +96,71 @@ describe('LedgerService', () => {
 
       expect(outcome).toEqual({ committed: true, entryId: 'entry_2' });
       expect(eventsOfType(outbox, 'ledger.committed')).toHaveLength(2);
+    });
+  });
+
+  describe('simulated failure injection', () => {
+    function makeFailingService(failureRate: number, roll: number) {
+      const entries = new InMemoryLedgerRepository();
+      const outbox = new InMemoryOutboxStore();
+      const service = new LedgerService({
+        entries,
+        outbox,
+        idFactory: () => 'entry_1',
+        failureRate,
+        random: () => roll,
+      });
+      return { service, entries, outbox };
+    }
+
+    it('throws on commit when the roll lands under the failure rate, writing nothing', async () => {
+      const { service, entries, outbox } = makeFailingService(1, 0);
+
+      await expect(service.commit(commitCmd)).rejects.toBeInstanceOf(LedgerUnavailableError);
+      await expect(entries.findByBooking('bk_1')).resolves.toBeUndefined();
+      expect(outbox.all()).toHaveLength(0);
+    });
+
+    it('commits as normal when the roll lands at or above the failure rate', async () => {
+      const { service } = makeFailingService(0.5, 0.5);
+
+      await expect(service.commit(commitCmd)).resolves.toEqual({
+        committed: true,
+        entryId: 'entry_1',
+      });
+    });
+
+    it('never fails with the default rate of zero', async () => {
+      const entries = new InMemoryLedgerRepository();
+      const service = new LedgerService({
+        entries,
+        outbox: new InMemoryOutboxStore(),
+        idFactory: () => 'entry_1',
+        random: () => 0,
+      });
+
+      await expect(service.commit(commitCmd)).resolves.toEqual({
+        committed: true,
+        entryId: 'entry_1',
+      });
+    });
+
+    it('leaves reverse unaffected', async () => {
+      let roll = 0.9;
+      const service = new LedgerService({
+        entries: new InMemoryLedgerRepository(),
+        outbox: new InMemoryOutboxStore(),
+        idFactory: () => 'entry_1',
+        failureRate: 0.5,
+        random: () => roll,
+      });
+      await service.commit(commitCmd);
+      roll = 0;
+
+      await expect(service.reverse({ bookingId: 'bk_1' })).resolves.toEqual({
+        reversed: true,
+        entryId: 'entry_1',
+      });
     });
   });
 

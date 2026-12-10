@@ -485,7 +485,7 @@ All eight services are built with NestJS and TypeScript. Each service's `main.ts
 | `Confirm(bookingId, sku, qty)` | Partner confirmation; idempotent per booking; returns rejection reason as data |
 | `Cancel(bookingId)` | Partner cancel (compensation); idempotent no-op for unknown/cancelled |
 
-**External boundary:** `SimulatedSupplierPartner` — deliberately slower and flakier than the PSP; controllable via `SUPPLIER_LATENCY_MS`, `SUPPLIER_REJECT_RATE`, `SUPPLIER_FAILURE_RATE`. The partner call runs before the transaction. This is the service most likely to induce divergence in demos.
+**External boundary:** `SimulatedSupplierPartner`: deliberately slower and flakier than the PSP; controllable via `SUPPLIER_LATENCY_MS`, `SUPPLIER_REJECT_RATE`, `SUPPLIER_FAILURE_RATE` and `SUPPLIER_CANCEL_FAILURE_RATE` (cancellations only; defaults to the failure rate). The partner call runs before the transaction. This is the service most likely to induce divergence in demos.
 
 **Outbox events:** `supplier.confirmed`, `supplier.cancelled`.
 
@@ -502,7 +502,7 @@ All eight services are built with NestJS and TypeScript. Each service's `main.ts
 | `Commit(bookingId, amount, currency, captureId)` | Post the financial entry; idempotent per booking; reject non-positive amounts as `invalid_amount` |
 | `Reverse(bookingId)` | Back out the posting (compensation); idempotent no-op for unknown/reversed |
 
-**No external boundary:** the ledger is the internal financial record; a `Commit` with a valid amount always succeeds. The `uint64 amount` is decoded as a JS `number` at the gRPC boundary (`loader: { longs: Number }`).
+**No external boundary:** the ledger is the internal financial record; a `Commit` with a valid amount succeeds unless demo failure injection is turned on (`LEDGER_FAILURE_RATE`, default `0`, makes that share of commits throw `LedgerUnavailableError` before writing, which is how the demo stack induces a reconciler divergence). The `uint64 amount` is decoded as a JS `number` at the gRPC boundary (`loader: { longs: Number }`).
 
 **Outbox events:** `ledger.committed`, `ledger.reversed`. The `ledger.committed` event is the trigger for both the notifier and the reconciler's snapshot.
 

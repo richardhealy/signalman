@@ -196,6 +196,8 @@ Other injectable failure knobs (all default to `0`, meaning no injection):
 |---------|----------------|
 | `SUPPLIER_REJECT_RATE` | Probability (0–1) the supplier returns a business rejection (`no_availability`). |
 | `SUPPLIER_FAILURE_RATE` | Probability (0–1) the supplier throws an outage error. |
+| `SUPPLIER_CANCEL_FAILURE_RATE` | Probability (0–1) a supplier cancel throws an outage error. Unset or blank: same as `SUPPLIER_FAILURE_RATE`. |
+| `LEDGER_FAILURE_RATE` | Probability (0–1) a ledger commit throws an outage error. |
 | `SUPPLIER_LATENCY_MS` | Fixed extra latency added to every supplier call (ms). |
 | `PSP_DECLINE_RATE` | Probability (0–1) the PSP declines the authorization (`card_declined`). |
 | `PSP_FAILURE_RATE` | Probability (0–1) the PSP throws an outage error. |
@@ -211,12 +213,25 @@ A divergence occurs when the sources of truth disagree: for example, the supplie
 confirmed a booking but the ledger has no committed record (the headline case the
 spec is built around).
 
-The simplest way to induce this in the demo stack is to configure the ledger to
-reject commits while the supplier still confirms. Since the coordinator runs
-`supplier.confirm` before `payments.capture → ledger.commit`, a ledger rejection
-triggers a compensation — but if you force the compensation to also fail (by
-restarting services out of order while mid-saga), you can leave the supplier
-confirmed and the ledger empty.
+The demo stack induces this with two failure knobs. The coordinator runs
+`supplier.confirm` before `payments.capture → ledger.commit`, so a failed ledger
+commit makes the saga unwind, and the first compensation it runs is
+`supplier.cancel`. Fail that cancel as well and the supplier is left confirmed
+while the ledger has nothing:
+
+```bash
+LEDGER_FAILURE_RATE=1 SUPPLIER_CANCEL_FAILURE_RATE=1 \
+SUPPLIER_FAILURE_RATE=0 SUPPLIER_REJECT_RATE=0 \
+PSP_FAILURE_RATE=0 PSP_DECLINE_RATE=0 RECONCILER_INTERVAL_MS=5000 \
+docker-compose up
+```
+
+`LEDGER_FAILURE_RATE` makes that share of `Ledger.Commit` calls throw
+`LedgerUnavailableError` before anything is written (`Reverse` is unaffected).
+`SUPPLIER_CANCEL_FAILURE_RATE` fails partner cancellations on their own rate; when
+it is unset or blank it follows `SUPPLIER_FAILURE_RATE`, as before. Every booking
+made with these settings fails at `ledger.commit` and leaves a
+`supplier_confirmed_ledger_missing` divergence.
 
 For a **deterministic divergence without chaos**, you can seed the reconciler's
 in-memory snapshot directly in a unit test — see
@@ -227,10 +242,13 @@ withholding `ledger.committed` in an integration test.
 Once a divergence is recorded, the reconciler emits a `reconcile.divergence` span:
 
 ```bash
-# Check the reconciler logs for a finding:
+# Each pass logs a one-line summary:
 docker-compose logs reconciler | grep divergence
-# reconciler: divergence found { bookingId: 'bk_abc', kind: 'supplier_confirmed_ledger_missing', traceId: '…' }
+# WARN [ReconciliationScheduler] reconciliation pass: 1 new divergence(s) across 1 booking(s) (0 already known)
 ```
+
+The log line carries counts only; the finding's kind, booking id and trace id are
+on the `reconcile.divergence` span.
 
 In Grafana Tempo, query the service name `reconciler` in the **Search** tab.
 You'll find a `reconcile.pass` trace containing a `reconcile.divergence` span.
@@ -986,6 +1004,7 @@ transport. The rest of the service code is unchanged.
 | `SUPPLIER_LATENCY_MS` | `50` | Fixed latency added to every partner call (ms). |
 | `SUPPLIER_REJECT_RATE` | `0.05` | Probability (0–1) the partner returns a business rejection. |
 | `SUPPLIER_FAILURE_RATE` | `0.02` | Probability (0–1) the partner throws an outage error. |
+| `SUPPLIER_CANCEL_FAILURE_RATE` | same as `SUPPLIER_FAILURE_RATE` | Probability (0–1) a partner cancel throws an outage error. |
 | `BROKER` | `memory` | Broker transport. |
 | `NATS_URL` | `nats://localhost:4222` | NATS server address(es). |
 | `POSTGRES_URL` | — | PostgreSQL connection string. |
@@ -995,6 +1014,7 @@ transport. The rest of the service code is unchanged.
 | Env var | Default | Description |
 |---------|---------|-------------|
 | `LEDGER_GRPC_URL` | `0.0.0.0:50054` | Bind address for the gRPC server. |
+| `LEDGER_FAILURE_RATE` | `0` | Probability (0–1) a commit throws an outage error (demo failure injection). |
 | `BROKER` | `memory` | Broker transport. |
 | `NATS_URL` | `nats://localhost:4222` | NATS server address(es). |
 | `POSTGRES_URL` | — | PostgreSQL connection string. |
