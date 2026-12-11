@@ -19,4 +19,8 @@ COPY --from=builder /app/dist ./dist
 
 # Select the service at runtime via SERVICE_NAME env var.
 # docker-compose sets this per service; the shell exec passes signals to Node.
-CMD ["sh", "-c", "exec node dist/services/${SERVICE_NAME}/main.js"]
+# `nest build <name>` writes to dist/services/<name>/ (the outDir in
+# services/<name>/tsconfig.app.json) but keeps the source tree under it, because
+# the services import the libs and so the compiled root is the repository root.
+# docker/container-entry.spec.ts checks this path against the build.
+CMD ["sh", "-c", "exec node dist/services/${SERVICE_NAME}/services/${SERVICE_NAME}/src/main.js"]

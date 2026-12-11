@@ -32,3 +32,35 @@ jobs:
 
       - name: Test
         run: npm test
+
+  image:
+    # Builds the app image the docker-compose stack uses and starts each service
+    # from it, so a wrong entry path in the Dockerfile fails here, not at
+    # `docker compose up`.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app image
+        run: docker build -t signalman-app .
+
+      - name: Start every service from the image
+        run: |
+          set -u
+          failed=0
+          for s in inventory payments supplier ledger coordinator notifier reconciler gateway; do
+            ports=""
+            if [ "$s" = gateway ]; then ports="-p 3000:3000"; fi
+            # shellcheck disable=SC2086
+            docker run -d --name "sm-$s" $ports -e SERVICE_NAME="$s" -e OTEL_SDK_DISABLED=true signalman-app > /dev/null
+          done
+          sleep 10
+          for s in inventory payments supplier ledger coordinator notifier reconciler gateway; do
+            if [ "$(docker inspect -f '{{.State.Running}}' "sm-$s")" = true ]; then
+              echo "$s: running"
+            else
+              echo "$s: exited"; docker logs "sm-$s"; failed=1
+            fi
+          done
+          curl -fsS http://localhost:3000/health || failed=1
+          exit $failed
