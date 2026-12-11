@@ -1,0 +1,10 @@
+# Keep the host's install and build output out of the image: the builder stage
+# runs its own `npm ci` and `npm run build`, and `COPY . .` would otherwise
+# overwrite that node_modules with the host's (macOS binaries included).
+node_modules
+dist
+coverage
+*.tsbuildinfo
+.git
+.env
+.env.*

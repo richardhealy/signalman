@@ -24,6 +24,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-11)
+- **The app containers start.** The `Dockerfile` ran
+  `dist/services/${SERVICE_NAME}/main.js`, which `npm run build` never writes
+  (it writes `dist/services/<name>/services/<name>/src/main.js`), so every
+  service in `docker-compose up` exited with "Cannot find module". The CMD now
+  runs the built file. New `.dockerignore` keeps the host's `node_modules`,
+  `dist` and `.git` out of the build context. New
+  `docker/container-entry.spec.ts` checks the CMD path against each service's
+  build output, and a new `image` CI job builds the image and starts all eight
+  services from it.
+
 ### Added (2026-12-10)
 - **A reconciler divergence can be induced on purpose.** How-to 3 in
   `docs/index.md` could not be run: nothing read `LEDGER_FAILURE_RATE` and the
