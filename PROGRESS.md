@@ -13,7 +13,7 @@ concrete slices needed to call it done.
 - ☑ NestJS + TypeScript monorepo tooling (`nest-cli.json`, `tsconfig`, strict mode)
 - ☑ Jest test runner wired to the monorepo path aliases
 - ☑ ESLint (flat config) + Prettier
-- ☑ CI workflow: install → lint → typecheck → build → test
+- ☑ CI workflow: install → lint → typecheck → build → test, plus an `image` job that builds the app image and starts each service from it
 - ☑ `libs/propagation` — W3C trace-context inject/extract for broker headers
 - ☑ `services/gateway` — the public **HTTP entry point**, the start of a booking
   and of its trace. Beyond the health probe it now serves the booking surface:
@@ -394,12 +394,25 @@ deliverable per run.
   and the reconciler reports a new divergence; `docker-compose.yml` passes both
   through, and `RECONCILER_INTERVAL_MS` too. Checked against the services run
   from `dist/` with a local NATS, not the compose stack (see the next item).
-- ☐ The `Dockerfile` starts each service with
+- ☑ The `Dockerfile` started each service with
   `node dist/services/${SERVICE_NAME}/main.js`, but `npm run build` writes the
-  entry points to `dist/services/<name>/services/<name>/src/main.js`, so the
-  app containers in `docker-compose up` look likely to exit at start-up. Found
-  2026-12-10 by reading the build output; not yet confirmed by building the
-  image.
+  entry points to `dist/services/<name>/services/<name>/src/main.js`, so every
+  app container in `docker-compose up` exited at start-up with "Cannot find
+  module" (found 2026-12-10; running the old command against a fresh build gave
+  that error for all eight services). Fixed 2026-12-11: the CMD runs the path the
+  build writes, and `docker/container-entry.spec.ts` checks it against each
+  service's tsconfig `outDir` and, after a build, the file itself. A new
+  `.dockerignore` keeps the host's `node_modules` and `dist` out of the build
+  context, since `COPY . .` would otherwise overwrite the image's own install.
+  The image itself was not built locally (too little free disk); a new `image`
+  CI job builds it and starts all eight services from it.
+- ☐ The coordinator and gateway did not exit on SIGTERM: started from `dist/`
+  with nothing else running, both were still up minutes after `kill`, while the
+  other six exited. In a container `docker stop` falls back to SIGKILL after 10
+  seconds, so shutdowns are slow and the final telemetry flush may be lost. Found
+  2026-12-11; the cause is not confirmed (the OTel SIGTERM handler in
+  `libs/otel` replaces Node's default exit, so open gRPC channels may keep the
+  process alive).
 - ☑ The overview screenshot (`docs/screenshots/signalman-overview.png`, built by
   `scripts/screenshot.mjs`) still showed the old quick-start request body with
   `customerId` (found 2026-11-08). Fixed 2026-11-09: it shows the README quick

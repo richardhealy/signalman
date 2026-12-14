@@ -962,7 +962,9 @@ real bookings.
 - **Lint and typecheck** run with `npm run lint` (ESLint flat config) and
   `npm run typecheck` (tsc --noEmit across the workspace).
 - **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs install,
-  lint, typecheck, build, and test on every push and pull request.
+  lint, typecheck, build, and test on every push and pull request. A second job
+  builds the app image from the `Dockerfile` and starts each of the eight services
+  from it, checking they stay up and that the gateway answers `/health`.
 
 See **[docs/index.md](docs/index.md)** for the full documentation index, how-to
 guides, and instructions for running the gated integration tests.
