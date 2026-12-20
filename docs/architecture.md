@@ -310,7 +310,7 @@ Libraries are the shared, framework-light kernel. Each is importable via a `@sig
 
 **Key export:** `startTelemetry({ serviceName, serviceVersion })`
 
-Returns a handle whose `shutdown()` flushes all pending spans and metrics. The module registers `SIGTERM`/`SIGINT` listeners to call it, so no spans are dropped on a graceful shutdown. Traces and metrics export over OTLP/HTTP; the endpoint is resolved from the standard `OTEL_EXPORTER_OTLP_*` environment variables (default `http://localhost:4318`). Exposes `getTracer(name)` and `getMeter(name)` for the libraries that create spans and metrics downstream.
+Returns a handle whose `shutdown()` flushes all pending spans and metrics. The module registers `SIGTERM`/`SIGINT` listeners to call it, so no spans are dropped on a graceful shutdown. A listener replaces Node's default exit, so once the flush is done (or `shutdownTimeoutMillis`, 5 seconds by default, has passed) the handler removes itself and sends the signal again; if nothing else is listening, the default action ends the process. In services with Nest shutdown hooks, Nest closes the application and re-sends the signal itself, and the handler holds that re-sent signal until its flush has finished. Traces and metrics export over OTLP/HTTP; the endpoint is resolved from the standard `OTEL_EXPORTER_OTLP_*` environment variables (default `http://localhost:4318`). Exposes `getTracer(name)` and `getMeter(name)` for the libraries that create spans and metrics downstream.
 
 **Design note:** Every service calls `startTelemetry` as the very first line of its `main.ts`, before `NestFactory.create`, so the NestJS HTTP and gRPC auto-instrumentations are patched before the first request arrives.
 

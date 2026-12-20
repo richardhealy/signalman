@@ -406,13 +406,24 @@ deliverable per run.
   context, since `COPY . .` would otherwise overwrite the image's own install.
   The image itself was not built locally (too little free disk); a new `image`
   CI job builds it and starts all eight services from it.
-- ☐ The coordinator and gateway did not exit on SIGTERM: started from `dist/`
+- ☑ The coordinator and gateway did not exit on SIGTERM: started from `dist/`
   with nothing else running, both were still up minutes after `kill`, while the
   other six exited. In a container `docker stop` falls back to SIGKILL after 10
   seconds, so shutdowns are slow and the final telemetry flush may be lost. Found
-  2026-12-11; the cause is not confirmed (the OTel SIGTERM handler in
-  `libs/otel` replaces Node's default exit, so open gRPC channels may keep the
-  process alive).
+  2026-12-11. Fixed 2026-12-20: the cause was the OTel handler in `libs/otel`.
+  Listening for a signal replaces Node's default exit, and the handler only
+  flushed, so a process with an open server (the gateway's HTTP server, the
+  coordinator's gRPC server) kept running; the other six exited only because
+  Nest's shutdown hooks re-send the signal after closing. The handler now
+  re-sends the signal itself once the flush is done (at most
+  `shutdownTimeoutMillis`, 5 seconds by default) when nothing else is listening,
+  and holds a signal Nest re-sends until the flush has finished, so the flush is
+  no longer cut short in the other six either. `libs/otel/src/graceful-shutdown.spec.ts`
+  covers the handler against a fake process and `libs/otel/src/sigterm-exit.spec.ts`
+  checks a real child process with an open server stops on SIGTERM (it stays up
+  on the old handler). All eight built services now stop within about a second of
+  SIGTERM. The coordinator and gateway still do not enable Nest shutdown hooks,
+  so they stop without closing their servers first (in-flight requests are cut).
 - ☑ The overview screenshot (`docs/screenshots/signalman-overview.png`, built by
   `scripts/screenshot.mjs`) still showed the old quick-start request body with
   `customerId` (found 2026-11-08). Fixed 2026-11-09: it shows the README quick

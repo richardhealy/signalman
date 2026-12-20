@@ -21,8 +21,12 @@ export {
 } from './resource';
 export {
   DEFAULT_METRIC_EXPORT_INTERVAL_MS,
+  DEFAULT_SHUTDOWN_TIMEOUT_MS,
   createTelemetry,
+  registerGracefulShutdown,
   startTelemetry,
+  type GracefulShutdownOptions,
+  type SignalTarget,
   type Telemetry,
   type TelemetryOptions,
 } from './telemetry';

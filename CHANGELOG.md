@@ -24,6 +24,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-20)
+- **The coordinator and gateway stop on SIGTERM.** The `SIGTERM`/`SIGINT`
+  handler in `libs/otel` flushed telemetry but, by listening for the signal,
+  also turned off Node's default exit, so the two services without Nest
+  shutdown hooks kept running after `kill` (and `docker stop` had to fall back to
+  SIGKILL). The handler now sends the signal again once the flush is done, unless
+  another handler (Nest's) is still listening; it waits at most
+  `shutdownTimeoutMillis` (new `TelemetryOptions` field, default 5 seconds), and
+  holds a signal Nest re-sends until the flush finishes, so the final export is
+  not cut short. `registerGracefulShutdown` is now exported. New tests:
+  `libs/otel/src/graceful-shutdown.spec.ts` (fake process) and
+  `libs/otel/src/sigterm-exit.spec.ts` (a real child process with an open server).
+
 ### Fixed (2026-12-11)
 - **The app containers start.** The `Dockerfile` ran
   `dist/services/${SERVICE_NAME}/main.js`, which `npm run build` never writes
