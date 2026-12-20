@@ -226,8 +226,10 @@ startTelemetry({ serviceName: 'coordinator', serviceVersion: '0.1.0' });
 
 Traces and metrics export over OTLP/HTTP to the Collector, configured through the
 standard `OTEL_EXPORTER_OTLP_*` environment variables (defaulting to
-`http://localhost:4318`). The returned handle flushes on `SIGTERM`/`SIGINT` so no
-spans are lost on shutdown.
+`http://localhost:4318`). On `SIGTERM`/`SIGINT` it flushes the last spans and
+metrics (waiting at most `shutdownTimeoutMillis`, 5 seconds by default) and then
+lets the process stop. If another handler is listening for the signal, such as
+Nest's `enableShutdownHooks`, that handler decides when the process ends.
 
 ### `@signalman/logging`
 

@@ -19,6 +19,12 @@ import { buildResource, type ResourceOptions } from './resource';
 /** How often metrics are pushed to the Collector when not overridden. */
 export const DEFAULT_METRIC_EXPORT_INTERVAL_MS = 15_000;
 
+/**
+ * How long the signal handler waits for the final flush when not overridden.
+ * Kept under the 10 seconds `docker stop` allows before it sends SIGKILL.
+ */
+export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
+
 /** Configuration for a service's telemetry, extending its resource identity. */
 export interface TelemetryOptions extends ResourceOptions {
   /**
@@ -28,6 +34,12 @@ export interface TelemetryOptions extends ResourceOptions {
   instrumentations?: NodeSDKConfiguration['instrumentations'];
   /** Metric push interval in milliseconds; defaults to {@link DEFAULT_METRIC_EXPORT_INTERVAL_MS}. */
   metricExportIntervalMillis?: number;
+  /**
+   * The longest {@link startTelemetry}'s signal handler waits for the final
+   * flush before it lets the process stop; defaults to
+   * {@link DEFAULT_SHUTDOWN_TIMEOUT_MS}.
+   */
+  shutdownTimeoutMillis?: number;
 }
 
 /** A started (or startable) telemetry pipeline with a flush-on-shutdown hook. */
@@ -88,18 +100,87 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   };
 }
 
+/** The signals {@link registerGracefulShutdown} handles. */
+const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const;
+
+/** The parts of `process` the signal handler uses, so tests can pass a fake. */
+export interface SignalTarget {
+  readonly pid: number;
+  on(signal: NodeJS.Signals, listener: (signal: NodeJS.Signals) => void): unknown;
+  removeListener(signal: NodeJS.Signals, listener: (signal: NodeJS.Signals) => void): unknown;
+  listenerCount(signal: NodeJS.Signals): number;
+  kill(pid: number, signal: NodeJS.Signals): unknown;
+}
+
+/** Options for {@link registerGracefulShutdown}. */
+export interface GracefulShutdownOptions {
+  /** The process to listen on; defaults to the real `process`. */
+  target?: SignalTarget;
+  /** The longest wait for the flush; defaults to {@link DEFAULT_SHUTDOWN_TIMEOUT_MS}. */
+  timeoutMillis?: number;
+}
+
 /**
  * Register handlers that flush telemetry when the process is asked to stop, so
- * the last spans and metrics are not lost on `SIGTERM`/`SIGINT`. Errors are
- * reported through the OTel diagnostic channel rather than thrown.
+ * the last spans and metrics are not lost on `SIGTERM`/`SIGINT`, and then let
+ * the process stop.
+ *
+ * Listening for a signal replaces Node's default action for it (exit), so a
+ * handler that only flushed would leave any service with an open server running
+ * after `SIGTERM`. Once the flush has finished (or `timeoutMillis` has passed),
+ * the handler removes itself and, if nothing else is still listening for the
+ * signal, sends the signal again so the default action ends the process. When
+ * another handler is listening (Nest's `enableShutdownHooks` does this), that
+ * handler stays in charge: Nest closes the application and re-sends the signal
+ * itself. If Nest re-sends it while the flush is still running, this handler
+ * catches it and ends the process when the flush is done, so the flush is not
+ * cut short.
+ *
+ * Errors are reported through the OTel diagnostic channel rather than thrown.
+ *
+ * @param telemetry - the pipeline to flush.
+ * @param options - the process to listen on and the flush time limit.
  */
-function registerGracefulShutdown(telemetry: Telemetry): void {
-  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-    process.once(signal, () => {
-      void telemetry.shutdown().catch((error) => {
-        diag.error('failed to shut telemetry down cleanly', error);
-      });
+export function registerGracefulShutdown(
+  telemetry: Telemetry,
+  options: GracefulShutdownOptions = {},
+): void {
+  const target = options.target ?? process;
+  const timeoutMillis = options.timeoutMillis ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  let flushing: Promise<void> | undefined;
+
+  const flushWithin = async (): Promise<void> => {
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        diag.warn(`telemetry flush did not finish within ${timeoutMillis} ms; stopping anyway`);
+        resolve();
+      }, timeoutMillis);
+      timer.unref?.();
     });
+    const flushed = telemetry.shutdown().catch((error: unknown) => {
+      diag.error('failed to shut telemetry down cleanly', error);
+    });
+    await Promise.race([flushed, timedOut]);
+    clearTimeout(timer);
+  };
+
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (flushing) {
+      return;
+    }
+    flushing = flushWithin().then(() => {
+      for (const s of SHUTDOWN_SIGNALS) {
+        target.removeListener(s, onSignal);
+      }
+      if (target.listenerCount(signal) === 0) {
+        target.kill(target.pid, signal);
+      }
+    });
+  };
+
+  for (const signal of SHUTDOWN_SIGNALS) {
+    target.on(signal, onSignal);
   }
 }
 
@@ -114,6 +195,6 @@ function registerGracefulShutdown(telemetry: Telemetry): void {
 export function startTelemetry(options: TelemetryOptions): Telemetry {
   const telemetry = createTelemetry(options);
   telemetry.start();
-  registerGracefulShutdown(telemetry);
+  registerGracefulShutdown(telemetry, { timeoutMillis: options.shutdownTimeoutMillis });
   return telemetry;
 }

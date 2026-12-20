@@ -629,7 +629,12 @@ important ones:
 | `OTEL_SERVICE_NAME` | the `serviceName` argument | Overrides the service name in the resource. |
 
 The returned handle flushes telemetry on `SIGTERM`/`SIGINT`. In practice you do
-not need to hold it; the signal handlers are registered as a side effect.
+not need to hold it; the signal handlers are registered as a side effect. After
+the flush (or after `shutdownTimeoutMillis`, 5 seconds by default, if the
+Collector does not answer) the handler sends the signal again so the process
+stops, unless another handler is still listening for it. With Nest's
+`app.enableShutdownHooks()` that other handler is Nest's: it closes the
+application and then stops the process itself.
 
 After `startTelemetry`, use the standard OTel API (`@opentelemetry/api`) for
 custom spans and attributes:
