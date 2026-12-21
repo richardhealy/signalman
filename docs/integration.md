@@ -636,6 +636,16 @@ stops, unless another handler is still listening for it. With Nest's
 `app.enableShutdownHooks()` that other handler is Nest's: it closes the
 application and then stops the process itself.
 
+All eight services enable Nest's shutdown hooks. Closing the application lets
+work already in flight finish in the gateway (the HTTP server stops accepting
+connections and waits for open requests) and in the coordinator (its gRPC
+server is started with `gracefulShutdown: true`, so a `Book` part way through
+its saga runs to the end). The four leg services' gRPC servers do not set
+`gracefulShutdown`, so Nest force-closes them and a call they are serving is
+cancelled. The telemetry flush starts on the same signal, so spans that end
+while a request is draining arrive after the exporter has shut down and are
+dropped.
+
 After `startTelemetry`, use the standard OTel API (`@opentelemetry/api`) for
 custom spans and attributes:
 

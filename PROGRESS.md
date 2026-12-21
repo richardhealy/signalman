@@ -424,6 +424,28 @@ deliverable per run.
   on the old handler). All eight built services now stop within about a second of
   SIGTERM. The coordinator and gateway still do not enable Nest shutdown hooks,
   so they stop without closing their servers first (in-flight requests are cut).
+- ☑ The gateway and coordinator cut requests in flight on SIGTERM: a
+  `POST /bookings` waiting on the coordinator got "socket hang up", and a `Book`
+  part way through its saga got `UNAVAILABLE` (found 2026-12-11, see the item
+  above). Fixed 2026-12-21: both now call `app.enableShutdownHooks()`, and the
+  coordinator's gRPC server is started with `gracefulShutdown: true` (with hooks
+  alone Nest force-closes it and the call ends `CANCELLED`). On SIGTERM they stop
+  taking new work, finish what is in flight, then stop.
+  `services/gateway/test/sigterm-drain.spec.ts` and
+  `services/coordinator/test/sigterm-drain.spec.ts` run the real `main.ts` in a
+  child process against stand-in gRPC services (helpers in
+  `test/support/service-process.ts`), send SIGTERM mid-request and expect the
+  request to succeed; both fail on the old entry points.
+- ☐ The four leg services (inventory, payments, supplier, ledger) still
+  force-close their gRPC servers on shutdown, so a leg call in flight is
+  cancelled and the coordinator unwinds the saga (found 2026-12-21).
+- ☐ The telemetry flush starts on the same signal as the drain, so spans that
+  end while a request is draining (the gateway's root span among them) reach the
+  span processor after it has shut down and are dropped. The `libs/otel` handler
+  could wait for Nest's re-sent signal before flushing (found 2026-12-21).
+- ☑ The README's Known limits still said nothing reads `LEDGER_FAILURE_RATE`,
+  which has been read since 2026-12-10, and its status line gave 477 tests
+  (found and fixed 2026-12-21).
 - ☑ The overview screenshot (`docs/screenshots/signalman-overview.png`, built by
   `scripts/screenshot.mjs`) still showed the old quick-start request body with
   `customerId` (found 2026-11-08). Fixed 2026-11-09: it shows the README quick

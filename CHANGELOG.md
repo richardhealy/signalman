@@ -24,6 +24,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-21)
+- **The gateway and coordinator finish requests in flight on SIGTERM.** Neither
+  enabled Nest shutdown hooks, so once the telemetry flush ended the process
+  stopped with requests still open: a `POST /bookings` waiting on the
+  coordinator got "socket hang up" and a `Book` part way through its saga got
+  `UNAVAILABLE`. Both now call `app.enableShutdownHooks()`, and the coordinator's
+  gRPC server is started with `gracefulShutdown: true`, without which Nest
+  force-closes it and cancels the call. New tests
+  `services/gateway/test/sigterm-drain.spec.ts` and
+  `services/coordinator/test/sigterm-drain.spec.ts` run each real `main.ts` in a
+  child process against stand-in gRPC services and send SIGTERM mid-request
+  (shared helpers in `test/support/service-process.ts`).
+- README: the status line gives 509 tests (it said 477), and Known limits no
+  longer says nothing reads `LEDGER_FAILURE_RATE`; it now describes what the
+  shutdown drain does not cover.
+
 ### Fixed (2026-12-20)
 - **The coordinator and gateway stop on SIGTERM.** The `SIGTERM`/`SIGINT`
   handler in `libs/otel` flushed telemetry but, by listening for the signal,
