@@ -24,6 +24,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-26)
+- **The leg services answer calls in flight on SIGTERM.** Inventory, payments,
+  supplier and ledger enabled Nest shutdown hooks but did not start their gRPC
+  servers with `gracefulShutdown`, so Nest force-closed each server and reset a
+  call it was serving; the coordinator saw the leg fail and unwound the saga.
+  All four now set `gracefulShutdown: true`. New test
+  `test/leg-services-sigterm-drain.spec.ts` runs each real `main.ts`, holds a
+  call open by sending its headers and not yet its request message (new helper
+  `holdUnaryCall`), sends SIGTERM and expects the reply; all four cases fail on
+  the old entry points.
+- README: the status line gives 513 tests (it said 509), the coordinator
+  section names the leg services' drain, and the shutdown Known limit now covers
+  only the spans dropped during the drain. `docs/integration.md` updated to
+  match.
+
 ### Fixed (2026-12-21)
 - **The gateway and coordinator finish requests in flight on SIGTERM.** Neither
   enabled Nest shutdown hooks, so once the telemetry flush ended the process

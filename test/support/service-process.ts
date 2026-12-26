@@ -1,9 +1,11 @@
 /**
  * Helpers for tests that run a service's real `main.ts` in a child process and
  * stand in for the gRPC services it calls. Used by the SIGTERM drain checks in
- * `services/gateway/test` and `services/coordinator/test`.
+ * `services/gateway/test`, `services/coordinator/test` and
+ * `test/leg-services-sigterm-drain.spec.ts`.
  */
 import { spawn, type ChildProcess } from 'child_process';
+import { connect, type IncomingHttpHeaders } from 'http2';
 import { createServer } from 'net';
 import { join } from 'path';
 import {
@@ -11,6 +13,7 @@ import {
   ServerCredentials,
   loadPackageDefinition,
   type GrpcObject,
+  type MethodDefinition,
   type ServiceClientConstructor,
   type UntypedServiceImplementation,
 } from '@grpc/grpc-js';
@@ -164,6 +167,90 @@ export function serviceClass(
     node = (node as GrpcObject)[part];
   }
   return node as ServiceClientConstructor;
+}
+
+/** How a held unary call ended: its gRPC status and, on success, the decoded reply. */
+export interface HeldCallOutcome {
+  /** The `grpc-status` trailer, or `null` if the stream closed without one. */
+  status: number | null;
+  /** The `grpc-message` trailer, or why the stream closed early. */
+  message: string;
+  reply?: Record<string, unknown>;
+}
+
+/** A unary call whose request message has not been sent yet. */
+export interface HeldCall {
+  /** Send the request message and end the request side of the call. */
+  finish(): void;
+  readonly outcome: Promise<HeldCallOutcome>;
+}
+
+/**
+ * Open a unary gRPC call to `method` on the server at `url` and send its
+ * headers but not its request message, so the server has the call in flight
+ * with no handler running yet. `finish()` sends `request`. This keeps a call in
+ * flight for as long as a test needs, for services whose handlers answer at
+ * once. Spoken over raw HTTP/2 because a gRPC client sends the message straight
+ * after the headers.
+ */
+export async function holdUnaryCall(
+  url: string,
+  method: MethodDefinition<unknown, unknown>,
+  request: Record<string, unknown>,
+): Promise<HeldCall> {
+  const session = connect(`http://${url}`);
+  session.on('error', () => undefined);
+  const stream = session.request(
+    {
+      ':method': 'POST',
+      ':path': method.path,
+      'content-type': 'application/grpc',
+      te: 'trailers',
+    },
+    { endStream: false },
+  );
+
+  const chunks: Buffer[] = [];
+  stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+  let trailers: IncomingHttpHeaders | undefined;
+  stream.on('trailers', (received) => {
+    trailers = received;
+  });
+  stream.on('response', (headers) => {
+    // A trailers-only reply carries the status in the response headers.
+    if (headers['grpc-status'] !== undefined) trailers = headers;
+  });
+  stream.on('error', () => undefined);
+
+  const outcome = new Promise<HeldCallOutcome>((resolve) => {
+    stream.once('close', () => {
+      session.close();
+      if (!trailers || trailers['grpc-status'] === undefined) {
+        resolve({ status: null, message: `stream closed (RST_STREAM code ${stream.rstCode})` });
+        return;
+      }
+      const status = Number(trailers['grpc-status']);
+      const message = decodeURIComponent(String(trailers['grpc-message'] ?? ''));
+      const body = Buffer.concat(chunks);
+      const reply =
+        status === 0 && body.length >= 5
+          ? (method.responseDeserialize(body.subarray(5)) as Record<string, unknown>)
+          : undefined;
+      resolve({ status, message, reply });
+    });
+  });
+
+  await new Promise<void>((resolve) => stream.once('ready', () => resolve()));
+
+  const finish = (): void => {
+    const message = method.requestSerialize(request);
+    const frame = Buffer.alloc(5 + message.length);
+    frame.writeUInt8(0, 0); // not compressed
+    frame.writeUInt32BE(message.length, 1);
+    message.copy(frame, 5);
+    stream.end(frame);
+  };
+  return { finish, outcome };
 }
 
 export function delay(ms: number): Promise<void> {
