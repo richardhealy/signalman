@@ -436,9 +436,15 @@ deliverable per run.
   child process against stand-in gRPC services (helpers in
   `test/support/service-process.ts`), send SIGTERM mid-request and expect the
   request to succeed; both fail on the old entry points.
-- ☐ The four leg services (inventory, payments, supplier, ledger) still
-  force-close their gRPC servers on shutdown, so a leg call in flight is
-  cancelled and the coordinator unwinds the saga (found 2026-12-21).
+- ☑ The four leg services (inventory, payments, supplier, ledger) force-closed
+  their gRPC servers on shutdown, so a leg call in flight was reset and the
+  coordinator unwound the saga (found 2026-12-21). Fixed 2026-12-26: each now
+  starts its gRPC server with `gracefulShutdown: true`, like the coordinator.
+  `test/leg-services-sigterm-drain.spec.ts` runs each real `main.ts`, opens a
+  call, sends SIGTERM before the request message arrives and expects the reply
+  (`holdUnaryCall` in `test/support/service-process.ts` holds the call open over
+  raw HTTP/2, since these handlers answer at once); all four fail on the old
+  entry points.
 - ☐ The telemetry flush starts on the same signal as the drain, so spans that
   end while a request is draining (the gateway's root span among them) reach the
   span processor after it has shut down and are dropped. The `libs/otel` handler

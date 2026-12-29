@@ -38,7 +38,7 @@ booking request is the quick start below, and a test checks that it stays so.
 ## Status
 
 **v1.0.0, specification complete.** Lint, typecheck, build and the test suite
-are green: 72 suites and 509 tests, of which 3 suites (17 tests) need a running
+are green: 73 suites and 513 tests, of which 3 suites (17 tests) need a running
 NATS or Postgres and are skipped by default. See [Known limits](#known-limits)
 for what the system does not do yet.
 
@@ -720,10 +720,12 @@ consumers.
 On `SIGTERM`/`SIGINT` the coordinator stops taking new calls but lets a `Book`
 already in flight run its saga to the end and reply before the process stops
 (Nest shutdown hooks plus the gRPC server's `gracefulShutdown` option). The
-gateway does the same for a `POST /bookings` waiting on the coordinator. Both
-are checked against the real entry points in
-`services/coordinator/test/sigterm-drain.spec.ts` and
-`services/gateway/test/sigterm-drain.spec.ts`. There is no time limit of its
+gateway does the same for a `POST /bookings` waiting on the coordinator, and the
+four leg services do the same for a call from the coordinator. All six are
+checked against the real entry points in
+`services/coordinator/test/sigterm-drain.spec.ts`,
+`services/gateway/test/sigterm-drain.spec.ts` and
+`test/leg-services-sigterm-drain.spec.ts`. There is no time limit of its
 own: a saga stuck on a leg keeps the process up until the container runtime
 kills it (10 seconds for `docker stop`).
 
@@ -1002,10 +1004,10 @@ design decisions, and **[docs/api.md](docs/api.md)** for the API reference.
   Set `BROKER=nats` on every service, or use docker-compose.
 - **One broker transport.** Only NATS JetStream is implemented. The broker
   interface leaves room for a Kafka adapter, but none exists.
-- **Shutdown drains only the gateway and coordinator.** On `SIGTERM` those two
-  finish the requests they are serving before they stop. The four leg services'
-  gRPC servers are force-closed, so a leg call in flight is cancelled. The
-  telemetry flush starts on the same signal, so spans that end while a request
-  is draining are dropped.
+- **Spans that end during the shutdown drain are dropped.** On `SIGTERM` the
+  gateway, coordinator and leg services finish the requests they are serving
+  before they stop, but the telemetry flush starts on the same signal, so spans
+  that end while a request is draining reach the exporter after it has shut
+  down. The notifier and reconciler have no request surface to drain.
 - **Simulated external partners.** The PSP and the supplier partner are
   simulators with tunable latency and failure rates, not real integrations.
