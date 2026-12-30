@@ -24,6 +24,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-30)
+- **Spans that end during the shutdown drain are exported.** The `libs/otel`
+  signal handler started the telemetry flush on the first `SIGTERM`, while Nest
+  was still draining requests, so the span processor had shut down before those
+  requests' spans ended and they were dropped (the gateway's root
+  `POST /bookings` span among them). When another handler is listening (Nest's
+  shutdown hooks), the flush now waits for Nest to close the application and
+  re-send the signal, then runs and stops the process; after `drainWaitMillis`
+  (new option, 4 seconds by default) it starts anyway. Covered by
+  `libs/otel/src/drain-flush.spec.ts`, a new export check in
+  `services/gateway/test/sigterm-drain.spec.ts` (both against a stand-in OTLP
+  collector, `startFakeCollector` in `test/support/service-process.ts`) and new
+  unit cases in `libs/otel/src/graceful-shutdown.spec.ts`.
+
 ### Fixed (2026-12-26)
 - **The leg services answer calls in flight on SIGTERM.** Inventory, payments,
   supplier and ledger enabled Nest shutdown hooks but did not start their gRPC

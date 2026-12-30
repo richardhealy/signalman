@@ -21,6 +21,7 @@ export {
 } from './resource';
 export {
   DEFAULT_METRIC_EXPORT_INTERVAL_MS,
+  DEFAULT_DRAIN_WAIT_MS,
   DEFAULT_SHUTDOWN_TIMEOUT_MS,
   createTelemetry,
   registerGracefulShutdown,
