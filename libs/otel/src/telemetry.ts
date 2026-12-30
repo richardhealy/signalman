@@ -25,6 +25,14 @@ export const DEFAULT_METRIC_EXPORT_INTERVAL_MS = 15_000;
  */
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 
+/**
+ * How long the signal handler waits for another shutdown handler (Nest's
+ * `enableShutdownHooks`) to finish draining before it flushes anyway, when not
+ * overridden. With {@link DEFAULT_SHUTDOWN_TIMEOUT_MS} the two stay under the
+ * 10 seconds `docker stop` allows.
+ */
+export const DEFAULT_DRAIN_WAIT_MS = 4_000;
+
 /** Configuration for a service's telemetry, extending its resource identity. */
 export interface TelemetryOptions extends ResourceOptions {
   /**
@@ -40,6 +48,12 @@ export interface TelemetryOptions extends ResourceOptions {
    * {@link DEFAULT_SHUTDOWN_TIMEOUT_MS}.
    */
   shutdownTimeoutMillis?: number;
+  /**
+   * The longest {@link startTelemetry}'s signal handler waits for Nest's
+   * shutdown hooks to finish draining before it flushes anyway; defaults to
+   * {@link DEFAULT_DRAIN_WAIT_MS}.
+   */
+  drainWaitMillis?: number;
 }
 
 /** A started (or startable) telemetry pipeline with a flush-on-shutdown hook. */
@@ -118,6 +132,11 @@ export interface GracefulShutdownOptions {
   target?: SignalTarget;
   /** The longest wait for the flush; defaults to {@link DEFAULT_SHUTDOWN_TIMEOUT_MS}. */
   timeoutMillis?: number;
+  /**
+   * The longest wait for another handler to drain the application before the
+   * flush starts anyway; defaults to {@link DEFAULT_DRAIN_WAIT_MS}.
+   */
+  drainWaitMillis?: number;
 }
 
 /**
@@ -129,12 +148,18 @@ export interface GracefulShutdownOptions {
  * handler that only flushed would leave any service with an open server running
  * after `SIGTERM`. Once the flush has finished (or `timeoutMillis` has passed),
  * the handler removes itself and, if nothing else is still listening for the
- * signal, sends the signal again so the default action ends the process. When
- * another handler is listening (Nest's `enableShutdownHooks` does this), that
- * handler stays in charge: Nest closes the application and re-sends the signal
- * itself. If Nest re-sends it while the flush is still running, this handler
- * catches it and ends the process when the flush is done, so the flush is not
- * cut short.
+ * signal, sends the signal again so the default action ends the process.
+ *
+ * When another handler is listening too (Nest's `enableShutdownHooks` does
+ * this), the flush waits for it. Nest drains the application first (requests in
+ * flight finish, and their spans end), then removes its handler and sends the
+ * signal again; this handler flushes on that second signal and then ends the
+ * process. Flushing on the first signal would shut the span processor down
+ * while the drain was still running, and every span that ended during it (the
+ * gateway's root `POST /bookings` span among them) would be dropped. If the
+ * second signal has not come within `drainWaitMillis`, the flush starts anyway.
+ * A signal that arrives while the flush is running is held until it is done,
+ * so the flush is not cut short.
  *
  * Errors are reported through the OTel diagnostic channel rather than thrown.
  *
@@ -147,7 +172,9 @@ export function registerGracefulShutdown(
 ): void {
   const target = options.target ?? process;
   const timeoutMillis = options.timeoutMillis ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  const drainWaitMillis = options.drainWaitMillis ?? DEFAULT_DRAIN_WAIT_MS;
   let flushing: Promise<void> | undefined;
+  let drainWait: NodeJS.Timeout | undefined;
 
   const flushWithin = async (): Promise<void> => {
     let timer: NodeJS.Timeout | undefined;
@@ -165,10 +192,11 @@ export function registerGracefulShutdown(
     clearTimeout(timer);
   };
 
-  const onSignal = (signal: NodeJS.Signals): void => {
+  const flushThenStop = (signal: NodeJS.Signals): void => {
     if (flushing) {
       return;
     }
+    clearTimeout(drainWait);
     flushing = flushWithin().then(() => {
       for (const s of SHUTDOWN_SIGNALS) {
         target.removeListener(s, onSignal);
@@ -177,6 +205,30 @@ export function registerGracefulShutdown(
         target.kill(target.pid, signal);
       }
     });
+  };
+
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (flushing) {
+      return; // held: the process stops once the flush is done
+    }
+    if (drainWait) {
+      flushThenStop(signal); // the drain is over and the signal was re-sent
+      return;
+    }
+    if (target.listenerCount(signal) > 1) {
+      // Another handler (Nest) is draining the application: flush after it.
+      drainWait = setTimeout(() => {
+        diag.warn(
+          `application did not drain within ${drainWaitMillis} ms; flushing telemetry anyway`,
+        );
+        flushThenStop(signal);
+      }, drainWaitMillis);
+      // Not unref'd: signal handles do not keep the event loop alive, so once
+      // Nest has closed the servers this timer is what keeps the process up
+      // until the re-sent signal is handled and the flush can run.
+      return;
+    }
+    flushThenStop(signal);
   };
 
   for (const signal of SHUTDOWN_SIGNALS) {
@@ -195,6 +247,9 @@ export function registerGracefulShutdown(
 export function startTelemetry(options: TelemetryOptions): Telemetry {
   const telemetry = createTelemetry(options);
   telemetry.start();
-  registerGracefulShutdown(telemetry, { timeoutMillis: options.shutdownTimeoutMillis });
+  registerGracefulShutdown(telemetry, {
+    timeoutMillis: options.shutdownTimeoutMillis,
+    drainWaitMillis: options.drainWaitMillis,
+  });
   return telemetry;
 }

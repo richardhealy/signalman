@@ -2,11 +2,13 @@
  * Helpers for tests that run a service's real `main.ts` in a child process and
  * stand in for the gRPC services it calls. Used by the SIGTERM drain checks in
  * `services/gateway/test`, `services/coordinator/test` and
- * `test/leg-services-sigterm-drain.spec.ts`.
+ * `test/leg-services-sigterm-drain.spec.ts`, and a stand-in OTLP collector for
+ * the checks that the spans of a drained request are still exported.
  */
 import { spawn, type ChildProcess } from 'child_process';
+import { createServer as createHttpServer } from 'http';
 import { connect, type IncomingHttpHeaders } from 'http2';
-import { createServer } from 'net';
+import { createServer, type AddressInfo } from 'net';
 import { join } from 'path';
 import {
   Server,
@@ -255,4 +257,47 @@ export async function holdUnaryCall(
 
 export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** A stand-in OTLP/HTTP collector that keeps the spans it is sent. */
+export interface FakeCollector {
+  /** The base URL to pass as `OTEL_EXPORTER_OTLP_ENDPOINT`. */
+  readonly url: string;
+  /** Names of every span received so far, in arrival order. */
+  spanNames(): string[];
+  close(): void;
+}
+
+/**
+ * Start an OTLP/HTTP collector on a free local port. The trace exporter posts
+ * JSON to `/v1/traces`; the collector answers 200 to every request and records
+ * the span names from each trace export.
+ */
+export async function startFakeCollector(): Promise<FakeCollector> {
+  const names: string[] = [];
+  const server = createHttpServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk: Buffer) => (body += chunk.toString()));
+    req.on('end', () => {
+      if (req.url === '/v1/traces') {
+        const parsed = JSON.parse(body) as {
+          resourceSpans?: { scopeSpans?: { spans?: { name: string }[] }[] }[];
+        };
+        for (const resource of parsed.resourceSpans ?? []) {
+          for (const scope of resource.scopeSpans ?? []) {
+            for (const span of scope.spans ?? []) names.push(span.name);
+          }
+        }
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    spanNames: () => [...names],
+    close: () => server.close(),
+  };
 }

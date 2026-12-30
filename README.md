@@ -38,7 +38,7 @@ booking request is the quick start below, and a test checks that it stays so.
 ## Status
 
 **v1.0.0, specification complete.** Lint, typecheck, build and the test suite
-are green: 73 suites and 513 tests, of which 3 suites (17 tests) need a running
+are green: 74 suites and 517 tests, of which 3 suites (17 tests) need a running
 NATS or Postgres and are skipped by default. See [Known limits](#known-limits)
 for what the system does not do yet.
 
@@ -229,7 +229,10 @@ standard `OTEL_EXPORTER_OTLP_*` environment variables (defaulting to
 `http://localhost:4318`). On `SIGTERM`/`SIGINT` it flushes the last spans and
 metrics (waiting at most `shutdownTimeoutMillis`, 5 seconds by default) and then
 lets the process stop. If another handler is listening for the signal, such as
-Nest's `enableShutdownHooks`, that handler decides when the process ends.
+Nest's `enableShutdownHooks`, the flush waits until that handler has drained the
+application and sent the signal again, so the spans of requests that finish
+during the drain are exported too. If the signal has not come back within
+`drainWaitMillis` (4 seconds by default), the flush starts anyway.
 
 ### `@signalman/logging`
 
@@ -1004,10 +1007,10 @@ design decisions, and **[docs/api.md](docs/api.md)** for the API reference.
   Set `BROKER=nats` on every service, or use docker-compose.
 - **One broker transport.** Only NATS JetStream is implemented. The broker
   interface leaves room for a Kafka adapter, but none exists.
-- **Spans that end during the shutdown drain are dropped.** On `SIGTERM` the
-  gateway, coordinator and leg services finish the requests they are serving
-  before they stop, but the telemetry flush starts on the same signal, so spans
-  that end while a request is draining reach the exporter after it has shut
-  down. The notifier and reconciler have no request surface to drain.
+- **A long drain can still lose spans.** On `SIGTERM` the telemetry flush waits
+  for Nest to finish draining the requests in flight, but for at most
+  `drainWaitMillis` (4 seconds by default, so the drain and the 5-second flush
+  fit inside the 10 seconds `docker stop` allows). Spans that end after that,
+  from a saga stuck on a slow leg, are dropped.
 - **Simulated external partners.** The PSP and the supplier partner are
   simulators with tunable latency and failure rates, not real integrations.

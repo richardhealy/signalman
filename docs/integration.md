@@ -633,8 +633,10 @@ not need to hold it; the signal handlers are registered as a side effect. After
 the flush (or after `shutdownTimeoutMillis`, 5 seconds by default, if the
 Collector does not answer) the handler sends the signal again so the process
 stops, unless another handler is still listening for it. With Nest's
-`app.enableShutdownHooks()` that other handler is Nest's: it closes the
-application and then stops the process itself.
+`app.enableShutdownHooks()` that other handler is Nest's: the flush waits while
+Nest closes the application, starts when Nest sends the signal again, and then
+stops the process. If Nest has not sent it again within `drainWaitMillis`
+(4 seconds by default), the flush starts anyway.
 
 All eight services enable Nest's shutdown hooks. Closing the application lets
 work already in flight finish in the gateway (the HTTP server stops accepting
@@ -642,9 +644,11 @@ connections and waits for open requests) and in the coordinator (its gRPC
 server is started with `gracefulShutdown: true`, so a `Book` part way through
 its saga runs to the end). The four leg services start their gRPC servers the
 same way, so a call from the coordinator that a leg is serving gets its reply
-instead of being reset. The telemetry flush starts on the same signal, so spans that end
-while a request is draining arrive after the exporter has shut down and are
-dropped.
+instead of being reset. Because the telemetry flush waits for that drain, the
+spans of the requests that finish during it (the gateway's root `POST /bookings`
+span among them) are still exported; `libs/otel/src/drain-flush.spec.ts` and
+`services/gateway/test/sigterm-drain.spec.ts` check this against a stand-in
+collector.
 
 After `startTelemetry`, use the standard OTel API (`@opentelemetry/api`) for
 custom spans and attributes:

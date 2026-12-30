@@ -64,44 +64,123 @@ describe('registerGracefulShutdown', () => {
     expect(target.kill).toHaveBeenCalledWith(4242, 'SIGINT');
   });
 
-  it('leaves stopping to another handler that is still listening (Nest shutdown hooks)', async () => {
+  it('waits for another handler that is still listening (Nest shutdown hooks) before it flushes', async () => {
     const target = new FakeProcess();
-    const { telemetry, finish } = controllableTelemetry();
+    const { telemetry, shutdown, finish } = controllableTelemetry();
     registerGracefulShutdown(telemetry, { target });
     const nestHook = jest.fn();
     target.on('SIGTERM', nestHook);
 
     target.emit('SIGTERM', 'SIGTERM');
-    finish();
     await settle();
 
     expect(nestHook).toHaveBeenCalledTimes(1);
+    // Nest is still draining, so spans can still end: no flush yet.
+    expect(shutdown).not.toHaveBeenCalled();
     expect(target.kill).not.toHaveBeenCalled();
-    // Only Nest's listener is left, so Nest's own re-send ends the process.
-    expect(target.listenerCount('SIGTERM')).toBe(1);
-  });
 
-  it('holds a re-sent signal until the flush is done, then stops once', async () => {
-    const target = new FakeProcess();
-    const { telemetry, shutdown, finish } = controllableTelemetry();
-    registerGracefulShutdown(telemetry, { target });
-    // Nest's hook: removes itself, closes the app, then re-sends the signal.
-    const nestHook = (signal: NodeJS.Signals): void => {
-      target.removeListener('SIGTERM', nestHook);
-      target.emit(signal, signal);
-    };
-    target.on('SIGTERM', nestHook);
-
+    // Nest has closed the app: it removes its hook and re-sends the signal.
+    target.removeListener('SIGTERM', nestHook);
     target.emit('SIGTERM', 'SIGTERM');
-    await settle();
-    expect(target.kill).not.toHaveBeenCalled(); // flush still running
-    expect(shutdown).toHaveBeenCalledTimes(1); // the re-sent signal did not flush again
-
+    expect(shutdown).toHaveBeenCalledTimes(1);
     finish();
     await settle();
 
     expect(target.kill).toHaveBeenCalledTimes(1);
     expect(target.kill).toHaveBeenCalledWith(4242, 'SIGTERM');
+    expect(target.listenerCount('SIGTERM')).toBe(0);
+  });
+
+  it('flushes only after a span that ends during the drain has ended', async () => {
+    const target = new FakeProcess();
+    const order: string[] = [];
+    const telemetry: Telemetry = {
+      sdk: {} as Telemetry['sdk'],
+      start: jest.fn(),
+      shutdown: jest.fn(async () => {
+        order.push('flush');
+      }),
+    };
+    registerGracefulShutdown(telemetry, { target });
+    // Nest's hook: removes itself, drains (a request in flight ends its span),
+    // then re-sends the signal.
+    const nestHook = (signal: NodeJS.Signals): void => {
+      target.removeListener('SIGTERM', nestHook);
+      setImmediate(() => {
+        order.push('span ended');
+        target.emit(signal, signal);
+      });
+    };
+    target.on('SIGTERM', nestHook);
+
+    target.emit('SIGTERM', 'SIGTERM');
+    await settle();
+    await settle();
+
+    expect(order).toEqual(['span ended', 'flush']);
+    expect(target.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it('flushes anyway when the other handler has not finished draining in time', async () => {
+    jest.useFakeTimers();
+    try {
+      const target = new FakeProcess();
+      const { telemetry, shutdown, finish } = controllableTelemetry();
+      const warnSpy = jest.spyOn(diag, 'warn').mockImplementation(() => undefined);
+      registerGracefulShutdown(telemetry, { target, drainWaitMillis: 1_000 });
+      const nestHook = jest.fn(); // never re-sends the signal
+      target.on('SIGTERM', nestHook);
+
+      target.emit('SIGTERM', 'SIGTERM');
+      await jest.advanceTimersByTimeAsync(999);
+      expect(shutdown).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1);
+      expect(shutdown).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'application did not drain within 1000 ms; flushing telemetry anyway',
+      );
+
+      finish();
+      await jest.advanceTimersByTimeAsync(0);
+      // Nest is still listening, so stopping is left to its own re-send.
+      expect(target.kill).not.toHaveBeenCalled();
+      expect(target.listenerCount('SIGTERM')).toBe(1);
+      warnSpy.mockRestore();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('holds a signal re-sent while the flush is running, then stops once', async () => {
+    jest.useFakeTimers();
+    try {
+      const target = new FakeProcess();
+      const { telemetry, shutdown, finish } = controllableTelemetry();
+      const warnSpy = jest.spyOn(diag, 'warn').mockImplementation(() => undefined);
+      registerGracefulShutdown(telemetry, { target, drainWaitMillis: 1_000 });
+      const nestHook = jest.fn();
+      target.on('SIGTERM', nestHook);
+
+      target.emit('SIGTERM', 'SIGTERM');
+      await jest.advanceTimersByTimeAsync(1_000); // the drain ran late: flush started
+      expect(shutdown).toHaveBeenCalledTimes(1);
+
+      // Nest finishes now, while the flush is still running, and re-sends.
+      target.removeListener('SIGTERM', nestHook);
+      target.emit('SIGTERM', 'SIGTERM');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(target.kill).not.toHaveBeenCalled(); // held until the flush is done
+      expect(shutdown).toHaveBeenCalledTimes(1); // and it did not flush again
+
+      finish();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(target.kill).toHaveBeenCalledTimes(1);
+      expect(target.kill).toHaveBeenCalledWith(4242, 'SIGTERM');
+      warnSpy.mockRestore();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('stops anyway when the flush fails, and reports the error', async () => {

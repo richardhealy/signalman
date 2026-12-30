@@ -13,9 +13,11 @@ import {
   exitWithin,
   freePort,
   gate,
+  startFakeCollector,
   startFakeGrpcServer,
   startService,
   stopIfRunning,
+  type FakeCollector,
   type FakeGrpcServer,
 } from '../../../test/support/service-process';
 
@@ -59,16 +61,23 @@ function postBooking(port: number): Promise<Outcome> {
 describe('gateway on SIGTERM', () => {
   let coordinator: FakeGrpcServer | undefined;
   let gateway: ChildProcess | undefined;
+  let collector: FakeCollector | undefined;
 
   afterEach(() => {
     stopIfRunning(gateway);
     coordinator?.close();
+    collector?.close();
   });
 
-  it('answers a booking already in flight before it stops', async () => {
+  /** A coordinator whose `Book` reply waits until the test releases it. */
+  async function heldCoordinator(): Promise<{
+    server: FakeGrpcServer;
+    bookArrived: Promise<void>;
+    release: () => void;
+  }> {
     const bookArrived = gate();
     const releaseReply = gate();
-    coordinator = await startFakeGrpcServer([
+    const server = await startFakeGrpcServer([
       {
         protoPath: COORDINATOR_PROTO_PATH,
         package: COORDINATOR_GRPC_PACKAGE,
@@ -93,6 +102,12 @@ describe('gateway on SIGTERM', () => {
         },
       },
     ]);
+    return { server, bookArrived: bookArrived.opened, release: () => releaseReply.open() };
+  }
+
+  it('answers a booking already in flight before it stops', async () => {
+    const held = await heldCoordinator();
+    coordinator = held.server;
 
     const port = await freePort();
     gateway = await startService(
@@ -102,17 +117,46 @@ describe('gateway on SIGTERM', () => {
     );
 
     const outcome = postBooking(port);
-    await bookArrived.opened;
+    await held.bookArrived;
     gateway.kill('SIGTERM');
     // Give a process that is going to stop without waiting the chance to do so
     // (it stops once the telemetry flush ends), then let the coordinator reply.
     await Promise.race([exitWithin(gateway, 2_000), delay(2_000)]);
-    releaseReply.open();
+    held.release();
 
     expect(await outcome).toMatchObject({
       status: 201,
       body: { status: 'booked', entryId: 'entry-1' },
     });
     expect(await exitWithin(gateway, 10_000)).toEqual({ code: null, signal: 'SIGTERM' });
+  }, 60_000);
+
+  it('still exports the root span of a booking that finishes during the drain', async () => {
+    const held = await heldCoordinator();
+    coordinator = held.server;
+    collector = await startFakeCollector();
+
+    const port = await freePort();
+    gateway = await startService(
+      join(REPO_ROOT, 'services', 'gateway', 'src', 'main.ts'),
+      {
+        PORT: String(port),
+        COORDINATOR_GRPC_URL: coordinator.url,
+        OTEL_EXPORTER_OTLP_ENDPOINT: collector.url,
+      },
+      'gateway listening',
+    );
+
+    const outcome = postBooking(port);
+    await held.bookArrived;
+    gateway.kill('SIGTERM');
+    await delay(500); // the drain is under way
+    held.release();
+
+    expect(await outcome).toMatchObject({ status: 201 });
+    expect(await exitWithin(gateway, 15_000)).toEqual({ code: null, signal: 'SIGTERM' });
+    // The SERVER span the interceptor opens around the request is the root of
+    // the booking trace; it ends only when the drained request answers.
+    expect(collector.spanNames()).toContain('POST /bookings');
   }, 60_000);
 });

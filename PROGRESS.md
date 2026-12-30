@@ -445,10 +445,23 @@ deliverable per run.
   (`holdUnaryCall` in `test/support/service-process.ts` holds the call open over
   raw HTTP/2, since these handlers answer at once); all four fail on the old
   entry points.
-- ☐ The telemetry flush starts on the same signal as the drain, so spans that
+- ☑ The telemetry flush starts on the same signal as the drain, so spans that
   end while a request is draining (the gateway's root span among them) reach the
   span processor after it has shut down and are dropped. The `libs/otel` handler
-  could wait for Nest's re-sent signal before flushing (found 2026-12-21).
+  could wait for Nest's re-sent signal before flushing (found 2026-12-21). Fixed
+  2026-12-30: when another handler is listening for the signal (Nest's shutdown
+  hooks), the handler now waits for Nest to drain the application and re-send
+  the signal, then flushes and stops the process. It flushes anyway after
+  `drainWaitMillis` (4 seconds by default) if the signal has not come back. That
+  wait timer is deliberately not unref'd: signal handles do not keep Node's
+  event loop alive, so without it the gateway exited with code 0 once Nest had
+  closed its server, before the re-sent signal was handled.
+  `libs/otel/src/drain-flush.spec.ts` (a child process with a Nest-like hook)
+  and a new case in `services/gateway/test/sigterm-drain.spec.ts` (the real
+  gateway answering a booking during the drain) send the spans to a stand-in
+  OTLP collector and expect the drained span to arrive; both fail on the old
+  handler. The gateway check covers `POST /bookings` only; the coordinator and
+  leg services use the same handler.
 - ☑ The README's Known limits still said nothing reads `LEDGER_FAILURE_RATE`,
   which has been read since 2026-12-10, and its status line gave 477 tests
   (found and fixed 2026-12-21).
