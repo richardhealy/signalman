@@ -97,8 +97,8 @@ concrete slices needed to call it done.
     "finding linked to the trace" payoff. Unit-tested end to end against the
     in-memory gateway/findings reference stores (detection across all invariants,
     cross-pass idempotency, trace-linked spans, pass-error handling) and verified
-    to boot; the broker/Postgres-backed gateway and findings store land with the
-    datastore/broker milestones behind the same DI tokens
+    to boot; the gateway is now the broker-backed `BrokerSourceOfTruthGateway`
+    (M6), while the findings store is still in memory behind the same DI token
 - ☑ `libs/otel` — OpenTelemetry SDK bootstrap: OTLP/HTTP exporters, resource identity, managed start/flush lifecycle
 - ☑ `libs/logging` — trace-correlated structured JSON logger (NestJS `LoggerService`, lifts `trace_id`/`span_id`/`trace_flags` from the active span)
 - ☑ `libs/interceptor` — NestJS observability interceptor: per-handler SERVER span (active for the call so child spans join the trace) + RED metrics (duration histogram + error counter), HTTP/gRPC mapped to OTel semconv, wired via `ObservabilityModule.forRoot`
@@ -476,6 +476,18 @@ deliverable per run.
   as in progress, while every milestone above is done (found 2026-10-06).
 - ☐ No project dossier PDF (`docs/dossier/`); `docs/architecture.md` covers the
   design in markdown (found 2026-10-06).
-- ☐ The `reconciler ready` log line in `services/reconciler/src/main.ts` still
-  says the source gateway is wired "with the datastore/broker milestone"; it has
-  been the broker-backed gateway since M6 (found 2026-11-08).
+- ☑ The `reconciler ready` log line in `services/reconciler/src/main.ts` still
+  said the source gateway is wired "with the datastore/broker milestone"; it has
+  been the broker-backed gateway since M6 (found 2026-11-08). Fixed 2027-01-02:
+  the line is built by `describeReconcilerReady` (new
+  `services/reconciler/src/reconciliation/config.ts`) from the broker the module
+  subscribed on and the interval and settle grace it read, provided under new
+  `RECONCILER_CONFIG` and exported `MESSAGE_BROKER` tokens. On the in-memory
+  broker it says only events published in that process are seen and names
+  `BROKER=nats`. The stale doc comments in `main.ts` and `app.module.ts` were
+  corrected too (the latter said broker consumes would get SERVER spans from the
+  interceptor; the subscription host opens no spans).
+  `services/reconciler/test/ready-line.spec.ts` runs the real `main.ts` and
+  checks the line (fails on the old entry point), and
+  `services/reconciler/src/reconciliation/config.spec.ts` covers the settings,
+  the line and the module wiring.

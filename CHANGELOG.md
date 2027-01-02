@@ -24,6 +24,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (2027-01-02)
+- **The reconciler's ready line states its real wiring.** It said the source
+  gateway would be wired "with the datastore/broker milestone", which shipped in
+  M6, and said nothing about which broker it was on. A reconciler on the
+  in-memory broker, the default, sees none of the other services' events and
+  finds nothing, with no sign of why. The line now names the broker, the
+  subjects, the pass interval and the settle grace in force, and on the
+  in-memory broker says only events published in that process are seen and
+  names `BROKER=nats`. The settings come from `readReconcilerConfig` under a new
+  `RECONCILER_CONFIG` token, so the line reports what the scheduler and gateway
+  were built with. Stale doc comments in the reconciler's `main.ts` and
+  `app.module.ts` were corrected. New tests run the real entry point and check
+  the line (it fails on the old one); 517 to 525 tests.
+
 ### Fixed (2026-12-30)
 - **Spans that end during the shutdown drain are exported.** The `libs/otel`
   signal handler started the telemetry flush on the first `SIGTERM`, while Nest

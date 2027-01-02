@@ -12,7 +12,9 @@
  * the docker-compose stack. The settle-grace window is read from
  * `RECONCILER_SETTLE_GRACE_MS` (default 5 s) so a demo with a short interval can also
  * shorten the settle wait. The reconciler interval is read from
- * `RECONCILER_INTERVAL_MS` (default 30 s).
+ * `RECONCILER_INTERVAL_MS` (default 30 s). Both are read once by
+ * {@link readReconcilerConfig} and provided under {@link RECONCILER_CONFIG}, so
+ * `main.ts` can report the values in force in its ready line.
  *
  * The {@link InMemoryDivergenceFindingRepository} is the reference implementation
  * until the Postgres-backed store lands, swapped in behind the same
@@ -29,6 +31,7 @@ import {
   type DivergenceFindingRepository,
 } from './finding-repository';
 import { BrokerSourceOfTruthGateway } from './broker-gateway';
+import { RECONCILER_SUBJECTS, readReconcilerConfig, type ReconcilerConfig } from './config';
 import { ReconcilerService } from './reconciler.service';
 import { ReconciliationScheduler } from './scheduler';
 import { type SourceOfTruthGateway } from './source-gateway';
@@ -42,27 +45,20 @@ export const FINDING_REPOSITORY = Symbol('FINDING_REPOSITORY');
 /** DI token for the {@link BrokerFromEnvResult} the subscription host consumes from. */
 export const MESSAGE_BROKER = Symbol('MESSAGE_BROKER');
 
-/** Read a positive integer from the environment, falling back when unset or invalid. */
-function envInt(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw === undefined) {
-    return fallback;
-  }
-  const value = Number(raw);
-  return Number.isInteger(value) && value > 0 ? value : fallback;
-}
+/** DI token for the {@link ReconcilerConfig} the gateway and scheduler are built from. */
+export const RECONCILER_CONFIG = Symbol('RECONCILER_CONFIG');
 
 @Module({
   providers: [
     // The broker-backed gateway is registered as its own concrete class so the
     // subscription host can inject it directly (to call .handler()) while the
     // reconciler service depends on the SOURCE_OF_TRUTH_GATEWAY interface token.
+    { provide: RECONCILER_CONFIG, useFactory: (): ReconcilerConfig => readReconcilerConfig() },
     {
       provide: BrokerSourceOfTruthGateway,
-      useFactory: (): BrokerSourceOfTruthGateway =>
-        new BrokerSourceOfTruthGateway({
-          settleGraceMs: envInt('RECONCILER_SETTLE_GRACE_MS', 5_000),
-        }),
+      useFactory: (config: ReconcilerConfig): BrokerSourceOfTruthGateway =>
+        new BrokerSourceOfTruthGateway({ settleGraceMs: config.settleGraceMs }),
+      inject: [RECONCILER_CONFIG],
     },
     {
       provide: SOURCE_OF_TRUTH_GATEWAY,
@@ -84,7 +80,7 @@ function envInt(name: string, fallback: number): number {
           broker: broker.broker,
           subscriptions: [
             {
-              subjects: ['inventory.*', 'supplier.*', 'ledger.*'],
+              subjects: [...RECONCILER_SUBJECTS],
               handler: gateway.handler(),
             },
           ],
@@ -102,14 +98,20 @@ function envInt(name: string, fallback: number): number {
     },
     {
       provide: ReconciliationScheduler,
-      useFactory: (service: ReconcilerService): ReconciliationScheduler =>
-        new ReconciliationScheduler({
-          service,
-          intervalMs: envInt('RECONCILER_INTERVAL_MS', 30_000),
-        }),
-      inject: [ReconcilerService],
+      useFactory: (
+        service: ReconcilerService,
+        config: ReconcilerConfig,
+      ): ReconciliationScheduler =>
+        new ReconciliationScheduler({ service, intervalMs: config.intervalMs }),
+      inject: [ReconcilerService, RECONCILER_CONFIG],
     },
   ],
-  exports: [ReconciliationScheduler, ReconcilerService, BrokerSubscriptionHost],
+  exports: [
+    ReconciliationScheduler,
+    ReconcilerService,
+    BrokerSubscriptionHost,
+    RECONCILER_CONFIG,
+    MESSAGE_BROKER,
+  ],
 })
 export class ReconcilerModule {}

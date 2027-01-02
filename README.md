@@ -38,7 +38,7 @@ booking request is the quick start below, and a test checks that it stays so.
 ## Status
 
 **v1.0.0, specification complete.** Lint, typecheck, build and the test suite
-are green: 74 suites and 517 tests, of which 3 suites (17 tests) need a running
+are green: 76 suites and 525 tests, of which 3 suites (17 tests) need a running
 NATS or Postgres and are skipped by default. See [Known limits](#known-limits)
 for what the system does not do yet.
 
@@ -955,7 +955,7 @@ and `NOTIFIER_FAILURE_RATE`.
 ### Run the reconciler service
 
 ```bash
-npm run start:reconciler        # boots the periodic job; logs "reconciler ready"
+npm run start:reconciler        # boots the periodic job; logs "reconciler ready (...)"
 RECONCILER_INTERVAL_MS=5000 npm run start:reconciler   # reconcile every 5s
 ```
 
@@ -968,7 +968,12 @@ waits `RECONCILER_SETTLE_GRACE_MS` (default 5 s) before reconciling a booking.
 Under the in-memory default broker the reconciler process owns its own broker and
 never sees the other services' events, so its passes find no bookings; start every
 service with `BROKER=nats` (as the docker-compose stack does) for it to reconcile
-real bookings.
+real bookings. The ready line names the broker, the subjects, the interval and
+the settle grace in force, and on the in-memory broker it says so:
+
+```
+reconciler ready (broker memory, so only events published in this process are seen; set BROKER=nats to reconcile the other services; subscribed to inventory.*, supplier.*, ledger.*; a pass every 30000 ms, settle grace 5000 ms; findings kept in memory)
+```
 
 ## Development
 
